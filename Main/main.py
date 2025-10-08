@@ -1,0 +1,7 @@
+# main.py
+# This is the main script to run the training process.
+
+from src.train import train_model
+
+if __name__ == "__main__":
+    train_model()
