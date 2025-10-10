@@ -1,11 +1,7 @@
-# src/config.py
-# This file contains all the configuration variables for the project.
-
 import os
 import torch
 
-# !! IMPORTANT !!
-# UPDATE THIS PATH to the root directory of your dataset on your new machine.
+# Dataset root
 BASE_DATA_PATH = "./data/MSR-VTT"
 
 # --- Paths ---
@@ -14,22 +10,26 @@ ANNOTATIONS_PATH = os.path.join(BASE_DATA_PATH, "train_val_annotation/train_val_
 
 # --- Model Saving & Loading ---
 CHECKPOINT_DIR = "checkpoints"
-MODEL_SAVE_PATH = os.path.join(CHECKPOINT_DIR, "vjepa_finetuned.pth")
+MODEL_SAVE_PATH = os.path.join(CHECKPOINT_DIR, "blip2_video_qformer.pth")
 
-# --- Model & Training Parameters ---
-VIDEO_ENCODER_MODEL = "facebook/vjepa2-vitl-fpc64-256"
+# --- BLIP2 checkpoint (image variant) & text encoder ---
+VIDEO_BLIP_CHECKPOINT = "Salesforce/instructblip-flan-t5-xl"
 TEXT_ENCODER_MODEL = "openai/clip-vit-base-patch32"
 
-# NEW: Define the dimension of the shared embedding space
+# Shared projection dim (not used directly now)
 PROJECTION_DIM = 768
 
-BATCH_SIZE = 2
-NUM_FRAMES = 32
+# --- Training / Eval ---
+BATCH_SIZE = 16
+NUM_FRAMES = 8       # number of frames sampled per video (tuneable)
 NUM_EPOCHS = 10
-LEARNING_RATE = 1e-5
 
-SIMILARITY_THRESHOLD = 0.25 
+# Staged learning rates
+LEARNING_RATE_VIDEO = 1e-5
+LEARNING_RATE_QFORMER = 1e-4
+LEARNING_RATE_TEXT = 1e-5
 
-# --- Device Configuration ---
+NUM_WORKERS = 4
+
+# Device
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-NUM_WORKERS = 2

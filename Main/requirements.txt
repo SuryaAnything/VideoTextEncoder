@@ -4,5 +4,6 @@ opencv-python
 numpy
 Pillow
 transformers
+accelerate
 tqdm
 timm
