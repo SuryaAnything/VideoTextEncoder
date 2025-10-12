@@ -1,23 +1,37 @@
-# train_mapper.py
-# This script trains the mapper using state-of-the-art InfoNCE Loss.
-
+# train_mapper_vatex.py
 import torch
 import torch.nn.functional as F
-from torch.utils.data import DataLoader, TensorDataset, random_split
+from torch.utils.data import DataLoader, TensorDataset
 from torch.optim import AdamW
 import os
 import numpy as np
 from tqdm.autonotebook import tqdm
 
-from src.mapper import FourierMapper # Or your preferred mapper
+from src.mapper import FourierMapper
 from src.config import *
+
+def info_nce_loss(aligned_v, aligned_t, temperature=TEMPERATURE, chunk_size=64):
+    """Memory-efficient InfoNCE for large batches."""
+    total_loss = 0
+    n = aligned_v.size(0)
+    for start in range(0, n, chunk_size):
+        end = min(start + chunk_size, n)
+        v_chunk = aligned_v[start:end]
+        t_chunk = aligned_t[start:end]
+        # Compute similarity matrix (chunk x batch)
+        logits = (v_chunk @ aligned_t.T) / temperature
+        labels = torch.arange(start, end).to(DEVICE)
+        loss_v2t = F.cross_entropy(logits, labels)
+        loss_t2v = F.cross_entropy(logits.T, labels)
+        total_loss += (loss_v2t + loss_t2v) / 2
+    return total_loss / ((n + chunk_size - 1) // chunk_size)
 
 def train():
     if not os.path.exists(EMBEDDINGS_SAVE_PATH):
         print("Error: Embeddings file not found.")
         return
 
-    print("--- Training the Mapper with InfoNCE Loss ---")
+    print("--- Training the Mapper on VATEX ---")
     
     data = torch.load(EMBEDDINGS_SAVE_PATH)
     train_video_embeds = data['train_video_embeddings']
@@ -42,44 +56,24 @@ def train():
     
     optimizer = AdamW(model.parameters(), lr=LEARNING_RATE, weight_decay=1e-4)
     
-    # The loss function is now CrossEntropy
-    loss_fn = torch.nn.CrossEntropyLoss()
-    
     best_val_loss = np.inf
-    patience_counter = 0
     
     for epoch in range(NUM_EPOCHS):
         model.train()
         total_train_loss = 0
-        train_progress_bar = tqdm(train_loader, desc=f"Epoch {epoch + 1}/{NUM_EPOCHS} [Train]")
-        for v_batch, t_batch in train_progress_bar:
+        for v_batch, t_batch in tqdm(train_loader, desc=f"Epoch {epoch+1}/{NUM_EPOCHS} [Train]"):
             v_batch, t_batch = v_batch.to(DEVICE), t_batch.to(DEVICE)
             
-            aligned_v = model.forward_video(v_batch)
-            aligned_t = model.forward_text(t_batch)
+            aligned_v = F.normalize(model.forward_video(v_batch), p=2, dim=-1)
+            aligned_t = F.normalize(model.forward_text(t_batch), p=2, dim=-1)
             
-            # --- NEW: InfoNCE Loss Calculation ---
-            # Normalize embeddings
-            aligned_v = F.normalize(aligned_v, p=2, dim=-1)
-            aligned_t = F.normalize(aligned_t, p=2, dim=-1)
+            loss = info_nce_loss(aligned_v, aligned_t)
             
-            # Calculate the (batch_size, batch_size) similarity matrix
-            logits = (aligned_v @ aligned_t.T) / TEMPERATURE
-            
-            # Create labels for the cross-entropy loss. The correct match for item 'i' is at index 'i'.
-            labels = torch.arange(len(v_batch)).to(DEVICE)
-            
-            # Calculate symmetric loss
-            loss_v2t = loss_fn(logits, labels) # Video-to-Text
-            loss_t2v = loss_fn(logits.T, labels) # Text-to-Video
-            loss = (loss_v2t + loss_t2v) / 2
-            # --- END NEW SECTION ---
-            
-            total_train_loss += loss.item()
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
-            train_progress_bar.set_postfix({"loss": f"{loss.item():.6f}"})
+            
+            total_train_loss += loss.item()
         
         avg_train_loss = total_train_loss / len(train_loader)
 
@@ -89,30 +83,20 @@ def train():
         with torch.no_grad():
             for v_batch, t_batch in val_loader:
                 v_batch, t_batch = v_batch.to(DEVICE), t_batch.to(DEVICE)
-                aligned_v = model.forward_video(v_batch)
-                aligned_t = model.forward_text(t_batch)
-                
-                aligned_v = F.normalize(aligned_v, p=2, dim=-1)
-                aligned_t = F.normalize(aligned_t, p=2, dim=-1)
-                
-                logits = (aligned_v @ aligned_t.T) / TEMPERATURE
-                labels = torch.arange(len(v_batch)).to(DEVICE)
-                
-                loss_v2t = loss_fn(logits, labels)
-                loss_t2v = loss_fn(logits.T, labels)
-                loss = (loss_v2t + loss_t2v) / 2
+                aligned_v = F.normalize(model.forward_video(v_batch), p=2, dim=-1)
+                aligned_t = F.normalize(model.forward_text(t_batch), p=2, dim=-1)
+                loss = info_nce_loss(aligned_v, aligned_t)
                 total_val_loss += loss.item()
         
         avg_val_loss = total_val_loss / len(val_loader)
-        print(f"Epoch {epoch + 1}: Train Loss = {avg_train_loss:.6f}, Val Loss = {avg_val_loss:.6f}")
+        print(f"Epoch {epoch+1}: Train Loss = {avg_train_loss:.6f}, Val Loss = {avg_val_loss:.6f}")
         
         if avg_val_loss < best_val_loss:
             best_val_loss = avg_val_loss
-            patience_counter = 0
             print(f"  -> New best validation loss. Saving model to {MAPPER_SAVE_PATH}")
             torch.save(model.state_dict(), MAPPER_SAVE_PATH)
 
-    print(f"\nTraining complete. Best validation loss achieved: {best_val_loss:.6f}")
+    print(f"\nTraining complete. Best validation loss: {best_val_loss:.6f}")
 
 if __name__ == "__main__":
     train()
