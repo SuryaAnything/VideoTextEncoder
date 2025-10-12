@@ -7,7 +7,7 @@ from transformers import AutoModel, CLIPTextModel, AutoTokenizer, AutoVideoProce
 from tqdm.autonotebook import tqdm
 import os
 
-from src.dataset import MSRVTTDataset
+from src.dataset import MSVDDataset
 from src.config import *
 
 NUM_TRAIN_SAMPLES = 5000
@@ -25,7 +25,7 @@ def precompute():
     video_encoder.eval(); text_encoder.eval()
 
     total_samples = NUM_TRAIN_SAMPLES + NUM_TEST_SAMPLES
-    dataset = MSRVTTDataset(
+    dataset = MSVDDataset(
         annotations_path=ANNOTATIONS_PATH, video_dir=VIDEO_DIR,
         processor=video_processor, split='train',
         num_frames=NUM_FRAMES, debug_subset_size=total_samples
@@ -35,11 +35,21 @@ def precompute():
     all_video_embeds, all_text_embeds = [], []
     with torch.no_grad():
         for batch in tqdm(loader, desc=f"Extracting {total_samples} embeddings"):
-            video_outputs = video_encoder(pixel_values_videos=batch['pixel_values_videos'].to(DEVICE))
+            # Ensure the tensor key matches the encoder expectation
+            # You previously used 'pixel_values_videos' as the input key
+            video_inputs = batch['pixel_values_videos'].to(DEVICE)
+            # Some AutoModel video encoders accept 'pixel_values' or 'pixel_values_videos' naming;
+            # we'll try both by passing as kwargs where possible.
+            try:
+                video_outputs = video_encoder(pixel_values_videos=video_inputs)
+            except TypeError:
+                video_outputs = video_encoder(pixel_values=video_inputs)
+            # take [CLS] / first token
             all_video_embeds.append(video_outputs.last_hidden_state[:, 0, :].cpu())
             
             text_tokens = tokenizer(batch['caption'], padding=True, truncation=True, return_tensors="pt").to(DEVICE)
             text_outputs = text_encoder(**text_tokens)
+            # CLIPTextModel uses pooler_output; keep same as before
             all_text_embeds.append(text_outputs.pooler_output.cpu())
     
     final_video_embeds = torch.cat(all_video_embeds, dim=0)
