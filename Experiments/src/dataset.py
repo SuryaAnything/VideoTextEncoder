@@ -1,8 +1,7 @@
-# src/dataset.py
 import os
 import json
 from torch.utils.data import Dataset
-from src.config import JSON_PATHS
+from src.config import JSON_PATHS, VIDEO_DIR
 
 class VATEXDataset(Dataset):
     """
@@ -18,9 +17,9 @@ class VATEXDataset(Dataset):
         """
         if split not in JSON_PATHS:
             raise ValueError(f"Split '{split}' is not defined in JSON_PATHS.")
-        
+
         self.split = split
-        self.video_dir = video_dir or os.path.join(os.path.dirname(JSON_PATHS[split]), "videos")
+        self.video_dir = video_dir or VIDEO_DIR
         json_path = JSON_PATHS[split]
 
         if not os.path.exists(json_path):
@@ -29,9 +28,10 @@ class VATEXDataset(Dataset):
         with open(json_path, 'r') as f:
             self.data = json.load(f)
 
-        # Flatten dataset: each entry is a dict with videoID and English caption
+        # Flatten dataset: handle both dict with "data" key or list at root
         self.entries = []
-        for item in self.data.get("data", []):
+        data_items = self.data.get("data", self.data) if isinstance(self.data, dict) else self.data
+        for item in data_items:
             en_caps = item.get("enCap", [])
             for cap in en_caps:
                 self.entries.append({
@@ -55,5 +55,8 @@ class VATEXDataset(Dataset):
         if not os.path.exists(video_path):
             raise FileNotFoundError(f"Video file not found: {video_path}")
 
-        # Return video path and caption (actual video loading is handled elsewhere if needed)
-        return video_path, item["caption"]
+        # Return video path and caption
+        return {
+            "pixel_values_videos": video_path,  # handled later by processor
+            "caption": item["caption"]
+        }

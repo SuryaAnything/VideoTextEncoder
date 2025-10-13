@@ -23,8 +23,7 @@ def precompute():
 
     total_samples = NUM_TRAIN_SAMPLES + NUM_TEST_SAMPLES
     dataset = VATEXDataset(
-        data_dir=BASE_DATA_PATH,
-        split='train',  # this now uses JSON_PATHS["train"] automatically
+        split='train',  # now compatible with fixed dataset
         debug_subset_size=total_samples
     )
     loader = DataLoader(dataset, batch_size=BATCH_SIZE, shuffle=False, num_workers=NUM_WORKERS)
@@ -32,13 +31,17 @@ def precompute():
     all_video_embeds, all_text_embeds = [], []
     with torch.no_grad():
         for batch in tqdm(loader, desc=f"Extracting {total_samples} embeddings"):
-            video_inputs = batch['pixel_values_videos'].to(DEVICE)
+            # video path -> processed tensor
+            video_paths = batch['pixel_values_videos']
+            video_inputs = video_processor(video_paths, return_tensors="pt").pixel_values.to(DEVICE)
+
             try:
                 video_outputs = video_encoder(pixel_values_videos=video_inputs)
             except TypeError:
                 video_outputs = video_encoder(pixel_values=video_inputs)
             all_video_embeds.append(video_outputs.last_hidden_state[:, 0, :].cpu())
-            
+
+            # text
             text_tokens = tokenizer(batch['caption'], padding=True, truncation=True, return_tensors="pt").to(DEVICE)
             text_outputs = text_encoder(**text_tokens)
             all_text_embeds.append(text_outputs.pooler_output.cpu())
